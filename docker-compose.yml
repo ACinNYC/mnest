@@ -1,0 +1,41 @@
+# mnest.live, "The Nest": one shared nest on ghorman, /opt/mnest. Plain Node, no packages; SQLite in ./data.
+services:
+  app:
+    image: node:24-alpine
+    restart: unless-stopped
+    user: "1000:1000"
+    working_dir: /app
+    command: [node, --disable-warning=ExperimentalWarning, server.js]
+    environment: { NODE_ENV: production, DATA: /data, PORT: "3000" }
+    volumes: ["/opt/mnest/app:/app:ro", "/opt/mnest/data:/data"]
+    networks: [web]
+    mem_limit: 384m
+    cpus: 1
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck: { test: [CMD, wget, -qO-, "http://127.0.0.1:3000/healthz"], interval: 30s, timeout: 5s, retries: 3, start_period: 30s, start_interval: 2s }
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.services.mnest.loadbalancer.server.port=3000
+      - traefik.http.middlewares.mnest-https.redirectscheme.scheme=https
+      - traefik.http.middlewares.mnest-https.redirectscheme.permanent=true
+      - traefik.http.middlewares.mnest-bare.redirectregex.regex=^https://www\.mnest\.live/(.*)
+      - traefik.http.middlewares.mnest-bare.redirectregex.replacement=https://mnest.live/$${1}
+      - traefik.http.middlewares.mnest-bare.redirectregex.permanent=true
+      - traefik.http.middlewares.mnest-gzip.compress=true
+      - traefik.http.middlewares.mnest-gzip.compress.excludedcontenttypes=text/event-stream
+      - traefik.http.routers.mnest-http.entrypoints=http
+      - traefik.http.routers.mnest-http.rule=Host(`mnest.live`) || Host(`www.mnest.live`)
+      - traefik.http.routers.mnest-http.middlewares=mnest-https
+      - traefik.http.routers.mnest-http.service=mnest
+      - traefik.http.routers.mnest.entrypoints=https
+      - traefik.http.routers.mnest.rule=Host(`mnest.live`) || Host(`www.mnest.live`)
+      - traefik.http.routers.mnest.middlewares=mnest-bare,mnest-gzip
+      - traefik.http.routers.mnest.service=mnest
+      - traefik.http.routers.mnest.tls=true
+      - traefik.http.routers.mnest.tls.certresolver=letsencrypt
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+networks:
+  web: { external: true, name: coolify }

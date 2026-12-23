@@ -1,0 +1,37 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { settle, contacts, lengthOf, rng, CUP, coverage, resettle } from '../app/public/physics.js';
+import { newNest, step, gust, sturdiness, DAY, ny } from '../app/life.js';
+import { checkWords } from '../app/words.js';
+function build(n, seed, careful = true) {
+  const r = rng(seed), P = [];
+  while (P.length < n) { const a = Math.PI * r(), f = .2 + r() * .7, s = Math.floor(r() * 1e9), rx = CUP.ix + (CUP.rx - CUP.ix) * f, ry = CUP.iy + (CUP.ry - CUP.iy) * f, kind = r() < .7 ? 'twig' : 'ribbon';
+    const g = careful ? { x: Math.cos(a) * rx, y: CUP.y + Math.sin(a) * ry, rot: Math.atan2(Math.cos(a) * ry, -Math.sin(a) * rx) + (r() - .5) * .7 } : { x: (r() - .5) * 500, y: -300, rot: r() * 3 };
+    const { ok, held, ...p } = settle({ kind, seed: s, len: lengthOf(kind, s), ...g, id: undefined }, P); if (ok) P.push({ ...p, id: P.length + 1 }); }
+  return P;
+}
+test('settling: falls to rest, is repeatable, misses the branch when off to the side', () => {
+  const p = { kind: 'twig', seed: 5, len: 180, x: 0, y: -300, rot: 0 }, a = settle(p, []);
+  assert.ok(a.ok && a.y > 0 && contacts(a, []).length); assert.deepEqual(a, settle(p, []));
+  assert.equal(settle({ ...p, kind: 'foil', len: 36, x: 900 }, []).ok, false);
+});
+test('sturdiness grows with care', () => {
+  for (const n of [20, 30, 45, 60]) console.log(n, 'careful', [1, 2, 3].map(s => sturdiness(build(n, s)).toFixed(2)).join(' '), 'careless', [1, 2, 3].map(s => sturdiness(build(n, s, false)).toFixed(2)).join(' '));
+  assert.ok(sturdiness(build(60, 1)) > .78); assert.ok(sturdiness(build(20, 1)) < .66);
+});
+test('wind takes loose pieces only, and leaves nothing floating', () => {
+  const P = build(40, 4); P.push({ id: 99, ...settle({ kind: 'feather', seed: 3, len: 90, x: 330, y: -300, rot: 0 }, P) });
+  assert.equal(gust(P, 10), null); let took = 0;
+  for (let i = 0; i < 30; i++) { const g = gust(P, 35); if (g?.gone.includes(99)) took++; }
+  assert.ok(took > 0);
+  const half = P.filter((_, i) => i % 2), r = resettle(half), after = half.filter(p => !r.lost.includes(p.id)).map(p => r.moved.find(m => m.id === p.id) || p);
+  assert.deepEqual(resettle(after).lost, []); assert.equal(resettle(after).moved.length, 0);
+});
+test('a whole life: bird, eggs, chicks, gone', () => {
+  const P = build(70, 2), r = rng(9), t0 = Date.parse('2027-01-05T12:00Z'), n = newNest(1, t0, r), seen = [], wx = { rain: 0, gust: 5 };
+  for (let t = t0; t < t0 + 80 * DAY && n.stage !== 'done'; t += 6e4) if (step(n, P, t, wx, r)) seen.push([n.stage, n.eggs || 0, ((t - t0) / DAY).toFixed(1), ny(t).hour.toFixed(1)]);
+  console.log(seen.map(s => s.join(' ')).join(' | ')); assert.deepEqual([...new Set(seen.map(s => s[0]))], ['bird', 'eggs', 'chicks', 'done']);
+});
+test('words', () => {
+  for (const ok of ['hello from the 7 train', 'I miss my dog', 'saltwater taffy', 'torpedo', 'grape jelly', 'for Dad', 'peacock season']) assert.ok(checkWords(ok).text, ok);
+  for (const no of ['', 'one two three four five six seven', 'visit foo.com', 'call 212 555 0100', 'f u c k', 'kill yourself']) assert.ok(checkWords(no).error, no);
+});

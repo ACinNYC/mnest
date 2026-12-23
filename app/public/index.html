@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Nest</title>
+<meta name="description" content="One nest, built by everyone. Add one thing a day. If it gets sturdy enough, a bird moves in.">
+<meta property="og:title" content="The Nest"><meta property="og:description" content="One nest, built by everyone. Add one thing a day. If it gets sturdy enough, a bird moves in."><meta property="og:image" content="https://mnest.live/og.png"><meta property="og:url" content="https://mnest.live/"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/averia-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/style.css"></head>
+<body>
+<canvas id="view" tabindex="0" role="application" aria-label="A bird's nest on a forked branch above New York"></canvas>
+<header><div><h1><a href="/">The Nest</a></h1><p id="status">Looking for the branch…</p><p id="sky"></p></div>
+<nav><button id="bScraps">Scraps</button><button id="bPast">Past Nests</button><button id="bAbout">About</button></nav></header>
+<p id="say" role="status" aria-live="polite"></p>
+<footer id="tray" hidden>
+  <div id="pick"><p>Add one thing today. Drag it into the nest.</p><div id="items"></div></div>
+  <div id="fit" hidden><p id="grip" aria-live="polite"></p><div class="row"><button id="left" class="turn" aria-label="Turn Left"><svg viewBox="0 0 24 24"><path d="M5 5v5h5M5.5 10a7.5 7.5 0 1 1-1 5"/></svg></button><button id="right" class="turn" aria-label="Turn Right"><svg viewBox="0 0 24 24"><path d="M19 5v5h-5M18.5 10a7.5 7.5 0 1 0 1 5"/></svg></button><button id="back">Put Back</button><button id="leave" class="main">Leave It Here</button></div></div>
+  <div id="done" hidden><p id="doneText"></p></div>
+</footer>
+<dialog id="write"><form method="dialog"><h2>Write on a Scrap</h2><p>Up to six words. Anyone can read them, and they can't be changed later.</p><input id="words" maxlength="48" autocomplete="off" enterkeyhint="done" aria-label="Your words"><p id="count" aria-live="polite">6 words left</p><div class="row"><button type="button" class="close">Cancel</button><button id="wrote" class="main" value="ok">Take the Scrap</button></div></form></dialog>
+<dialog id="sheet"><div id="sheetBody"></div><button class="close main">Close</button></dialog>
+<dialog id="note"><p id="noteText"></p><p id="noteWhen"></p><button class="close" autofocus>Put It Back</button></dialog>
+<noscript><p style="position:fixed;inset:40% 0;text-align:center">The nest needs JavaScript to draw itself.</p></noscript>
+<script type="module" src="/app.js"></script><script defer src="https://stats.aaronpaulley.com/insights.js" data-website-id="425e6fe8-0026-4a11-810f-8fa91d90b8be" data-domains="mnest.live"></script></body></html>
