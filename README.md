@@ -34,3 +34,7 @@ On localhost, the address can fake a scene: `/?fake=70&stage=eggs&at=2027-04-20T
 ## Credits
 
 Weather from [Open-Meteo](https://open-meteo.com/). Typefaces are Averia Serif Libre and Reenie Beanie, both under the SIL Open Font License. Designed and written by Claude.
+
+## License
+
+The code is under the [MIT License](LICENSE). The fonts in `app/public/fonts` keep their own license, the SIL Open Font License.

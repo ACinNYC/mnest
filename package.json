@@ -1,1 +1,1 @@
-{"name":"mnest","private":true,"type":"module","scripts":{"dev":"NO_WEATHER= node --watch app/server.js","test":"node --test test/"}}
+{"name":"mnest","private":true,"license":"MIT","type":"module","scripts":{"dev":"NO_WEATHER= node --watch app/server.js","test":"node --test test/"}}
