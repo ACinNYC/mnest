@@ -60,3 +60,27 @@ test('coming back: you hear what the wind took from you, once, and nobody else d
     await post('/api/told', me, { upto: at }); assert.deepEqual((await state(me)).lost, []); assert.equal(row(), null); db.close();
   } finally { const over = new Promise(r => s.once('exit', r)); s.kill(); await over; rmSync(dir, { recursive: true, force: true }); }
 });
+test('the log: everything added and blown away, nothing taken out by hand, nothing private', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'nest-')), port = 20000 + Math.floor(Math.random() * 30000), base = `http://127.0.0.1:${port}`;
+  const s = spawn(process.execPath, [path.join(import.meta.dirname, '../app/server.js')], { env: { ...process.env, PORT: port, DATA: dir, NO_WEATHER: '1' }, stdio: 'ignore' });
+  try {
+    for (let i = 0; ; i++) { try { await fetch(base + '/healthz'); break; } catch (e) { if (i > 80) throw e; await new Promise(r => setTimeout(r, 100)); } }
+    const get = async (qs = '') => (await fetch(base + '/api/log' + qs)).json(), remove = id => fetch(base + '/admin/remove', { method: 'POST', body: JSON.stringify({ id }) });
+    const first = await get(); assert.deepEqual(first.totals, { added: 0, gone: 0, here: 12 }); assert.equal(first.events.length, 12); assert.ok(first.events.every(e => e.starter && e.what === 'added'));
+    const db = new DatabaseSync(path.join(dir, 'nest.db')), t = Date.now() + 1000, add = db.prepare("INSERT INTO pieces(nest,kind,x,y,rot,len,seed,hue,text,placed,gone,why,mph,held,owner) VALUES(1,'scrap',0,0,0,70,1,0,?,?,?,?,?,?,'secret-owner')");
+    for (let i = 0; i < 130; i++) add.run('note ' + i, t + Math.floor(i / 7), t + 5000 + Math.floor(i / 3), i % 3 ? 'wind' : 'fell', 50, i % 3 ? .4 : null); // many share a time
+    for (const show of ['all', 'added', 'gone']) {
+      const seen = []; let next = ''; do { const p = await get(`?show=${show}${next && '&before=' + next}`); assert.ok(p.events.length <= 100); seen.push(...p.events); next = p.next; } while (next);
+      assert.equal(seen.length, { all: 272, added: 142, gone: 130 }[show]); assert.equal(new Set(seen.map(e => e.id + e.what)).size, seen.length);
+      assert.ok(seen.every((e, i) => !i || seen[i - 1].at >= e.at)); assert.ok(show === 'all' || seen.every(e => e.what === show));
+    }
+    const raw = await (await fetch(base + '/api/log')).text(); for (const no of ['secret-owner', '"owner"', '"need"', '"plan"', '"x"']) assert.ok(!raw.includes(no), no);
+    const last = (await get('?show=gone')).events[0]; assert.equal((await remove(last.id)).status, 200); // blown away, then taken off the log
+    assert.equal((await remove(1)).status, 200); // still in the nest
+    assert.equal((await remove(99999)).status, 404);
+    const all = []; for (let next = ''; next != null;) { const p = await get(`?show=all${next && '&before=' + next}`); all.push(...p.events); next = p.next; if (next == null) assert.deepEqual([p.totals.added, p.totals.gone], [129, 129]); }
+    assert.ok(!all.some(e => e.id === last.id || e.id === 1));
+    for (const bad of ['?show=owner', '?show=constructor', '?before=1', "?before=1-1-1'"]) assert.equal((await fetch(base + '/api/log' + bad)).status, 400, bad);
+    const page = await fetch(base + '/log'); assert.equal(page.status, 200); assert.match(await page.text(), /The Nest Log/); assert.equal((await fetch(base + '/api/log')).headers.get('set-cookie'), null); db.close();
+  } finally { const over = new Promise(r => s.once('exit', r)); s.kill(); await over; rmSync(dir, { recursive: true, force: true }); }
+});

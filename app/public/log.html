@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Nest Log</title>
+<meta name="description" content="Everything people have added to the nest, and everything the wind has taken.">
+<meta property="og:title" content="The Nest Log"><meta property="og:description" content="Everything people have added to the nest, and everything the wind has taken."><meta property="og:image" content="https://mnest.live/og.png"><meta property="og:url" content="https://mnest.live/log"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="preload" href="/fonts/averia-400.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/log.css"></head>
+<body>
+<main>
+<h1>The Nest Log</h1>
+<p>Everything people have added to <a href="/">the nest</a>, and everything the wind has taken. Times are New York’s.</p>
+<dl id="totals" hidden><div><dt>Added by Visitors</dt><dd id="added"></dd></div><div><dt>Blown Away</dt><dd id="gone"></dd></div><div><dt>Still in the Nest</dt><dd id="here"></dd></div></dl>
+<p class="small">The first nest began with twelve twigs already on the branch. They count as blown away or still here, but not as added.</p>
+<div id="show" role="group" aria-label="Show"><button data-show="all" aria-pressed="true">All</button><button data-show="added" aria-pressed="false">Added</button><button data-show="gone" aria-pressed="false">Blown Away</button></div>
+<div id="log"></div>
+<p id="word" role="status">Reading the log…</p>
+<button id="older" class="main" hidden>Show Older</button>
+<noscript><p>The log needs JavaScript to draw itself.</p></noscript>
+</main>
+<script type="module" src="/log.js"></script><script defer src="https://stats.aaronpaulley.com/insights.js" data-website-id="425e6fe8-0026-4a11-810f-8fa91d90b8be" data-domains="mnest.live"></script></body></html>

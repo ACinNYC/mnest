@@ -1,0 +1,13 @@
+/* The log at /log. Loaded after style.css, which locks the page to one screen for the nest itself. */
+html,body{height:auto;overflow:visible;background:var(--card)}
+main{max-width:640px;margin:0 auto;padding:max(28px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(48px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+main a{color:inherit;text-underline-offset:3px}main h1{margin-bottom:8px}
+.small{font-size:15px;opacity:.8}
+#totals{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:24px 0 10px}#totals div{display:flex;flex-direction:column-reverse;justify-content:flex-end}
+#totals dt{font-size:15px;line-height:1.2}#totals dd{margin:0;font-size:38px;line-height:1.1;font-weight:700}
+#show{display:flex;gap:4px;margin-top:22px}#show button{font-weight:700}#show button:hover{text-decoration:underline;text-underline-offset:4px}#show [aria-pressed=true]{background:var(--line)}
+#log h2{font-size:22px;margin:30px 0 8px}
+#log ul{list-style:none;margin:0;padding:0}#log li{display:grid;grid-template-columns:84px 1fr;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+#log canvas{width:84px;display:block}#log .gone canvas{opacity:.75}
+#log b{overflow-wrap:anywhere}#log b.words{display:block;font:30px/1 "Reenie Beanie",cursive}#log li p{font-size:16px}#log time{font-size:15px;opacity:.8}
+#word{margin:24px 0}#word:empty{display:none}#older{margin-top:20px}

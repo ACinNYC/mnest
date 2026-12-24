@@ -27,6 +27,7 @@ const q = Object.fromEntries(Object.entries({
   pieces: 'SELECT id,kind,x,y,rot,len,seed,hue,text,placed FROM pieces WHERE nest=? AND gone IS NULL ORDER BY id',
   add: 'INSERT INTO pieces(nest,kind,x,y,rot,len,seed,hue,text,placed,owner) VALUES(?,?,?,?,?,?,?,?,?,?,?)', gone: 'UPDATE pieces SET gone=?, why=?, mph=?, held=? WHERE id=?', move: 'UPDATE pieces SET x=?,y=?,rot=? WHERE id=?',
   lost: "SELECT kind,len,seed,hue,text,placed,gone,why,mph,held FROM pieces WHERE owner=? AND why IN ('wind','fell') ORDER BY gone DESC, id DESC", told: 'UPDATE pieces SET owner=NULL WHERE owner=? AND gone<=?', forget: 'UPDATE pieces SET owner=NULL WHERE nest=? AND gone IS NULL',
+  drop: "UPDATE pieces SET why='removed', owner=NULL WHERE id=? AND gone IS NOT NULL",
   visited: 'SELECT 1 FROM visits WHERE day=? AND who=?', visit: 'INSERT INTO visits VALUES(?,?)', addr: 'SELECT used FROM addresses WHERE day=? AND addr=?',
   addrUp: 'INSERT INTO addresses VALUES(?,?,1) ON CONFLICT(day,addr) DO UPDATE SET used=used+1', getKv: 'SELECT v FROM kv WHERE k=?', setKv: 'INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
 }).map(([k, s]) => [k, db.prepare(s)]));
@@ -74,6 +75,21 @@ function minute() {
   const old = ny(now - 2 * 864e5).date; db.prepare('DELETE FROM visits WHERE day<?').run(old); db.prepare('DELETE FROM addresses WHERE day<?').run(old);
 }
 
+// The log at /log: every piece added and every piece the wind took, newest first. Pieces taken out with admin.js are left out altogether.
+// One gust gives several pieces the same time, so a page ends at a time, an id and a type (0 added, 1 gone), not just a time.
+const PAGE = 100, STARTERS = 12, FIELDS = 'id,nest,kind,len,seed,hue,text,placed';
+const EVENTS = { added: `SELECT placed AS at,0 AS e,${FIELDS},NULL AS why,NULL AS mph,NULL AS held FROM pieces WHERE why IS NOT 'removed'`, gone: `SELECT gone AS at,1 AS e,${FIELDS},why,mph,held FROM pieces WHERE why IN ('wind','fell')` };
+EVENTS.all = `${EVENTS.added} UNION ALL ${EVENTS.gone}`;
+const logPage = Object.fromEntries(Object.entries(EVENTS).map(([k, s]) => [k, db.prepare(`SELECT * FROM (${s}) WHERE (at,id,e)<(?,?,?) ORDER BY at DESC,id DESC,e DESC LIMIT ${PAGE + 1}`)]));
+const logTotals = db.prepare(`SELECT COUNT(CASE WHEN nest>1 OR id>${STARTERS} THEN 1 END) AS added, COUNT(gone) AS gone, COUNT(CASE WHEN nest=? AND gone IS NULL THEN 1 END) AS here FROM pieces WHERE why IS NOT 'removed'`);
+function log(res, params) {
+  const show = params.get('show') ?? 'all', from = params.get('before') ?? '9007199254740991-0-0';
+  if (!Object.hasOwn(logPage, show) || !/^\d{1,16}-\d{1,15}-[01]$/.test(from)) return json(res, 400, { error: 'That did not make sense.' });
+  const rows = logPage[show].all(...from.split('-').map(Number)), more = rows.length > PAGE; if (more) rows.pop();
+  const last = rows.at(-1), events = rows.map(({ e, ...p }) => ({ ...p, what: e ? 'gone' : 'added', starter: p.nest === 1 && p.id <= STARTERS }));
+  json(res, 200, { totals: logTotals.get(nest.n), nests: nests.length, events, next: more ? `${last.at}-${last.id}-${last.e}` : null });
+}
+
 const watchers = new Map(); // response -> address
 const send = (type, data) => { const m = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`; for (const r of watchers.keys()) r.write(m); };
 let hereTimer; const hereSoon = () => { hereTimer ??= setTimeout(() => { hereTimer = null; send('here', watchers.size); }, 800); };
@@ -117,7 +133,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('x-content-type-options', 'nosniff'); res.setHeader('referrer-policy', 'strict-origin-when-cross-origin'); res.setHeader('content-security-policy', CSP);
     if (req.method === 'POST') {
       if (P === '/admin/remove' && !req.headers['x-forwarded-for'] && /127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress)) { // from inside the container only: see admin.js
-        const { id } = await body(req); if (!pieces.some(p => p.id === id)) return json(res, 404, { error: 'no such piece in the current nest' });
+        const { id } = await body(req); if (!pieces.some(p => p.id === id)) return Number.isInteger(id) && q.drop.run(id).changes ? json(res, 200, { ok: true, was: 'already gone, now off the log too' }) : json(res, 404, { error: 'no such piece in the current nest, or among those that blew away' });
         const { resettle } = await import('./public/physics.js'), r = resettle(pieces.filter(p => p.id !== id)); lose({ gone: [id, ...r.lost], moved: r.moved }, 'removed'); return json(res, 200, { ok: true });
       }
       if (P !== '/api/place' && P !== '/api/told') return json(res, 404, {});
@@ -132,6 +148,7 @@ const server = http.createServer(async (req, res) => {
       let who = visitor(req), h = {}; if (!who) { who = crypto.randomUUID(); h['set-cookie'] = `nest=${who}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${LIVE ? '; Secure' : ''}`; }
       return json(res, 200, { nest: publicNest(nest, now), pieces, wx, here: Math.max(1, watchers.size), done: !!q.visited.get(ny(now).date, who), lost: q.lost.all(owner(who)), past: nests.filter(n => n.ended).length }, h);
     }
+    if (P === '/api/log') return log(res, u.searchParams);
     if (P === '/api/past') return json(res, 200, nests.filter(n => n.ended).map(n => ({ ...publicNest(n, n.ended), pieces: q.pieces.all(n.n) })).reverse().slice(0, 24));
     let m = /^\/api\/nest\/(\d+)$/.exec(P);
     if (m) { const n = nests.find(n => n.n === +m[1] && n.ended); return n ? json(res, 200, { nest: publicNest(n, n.ended), pieces: q.pieces.all(n.n), wx: n.wx }) : json(res, 404, { error: 'No such nest yet.' }); }
@@ -140,7 +157,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache, no-transform', 'x-accel-buffering': 'no' }); res.write('retry: 4000\n\n');
       watchers.set(res, a); hereSoon(); req.on('close', () => { watchers.delete(res); hereSoon(); }); return;
     }
-    file(res, P === '/' || /^\/nest\/\d+$/.test(P) ? 'index.html' : P);
+    file(res, P === '/' || /^\/nest\/\d+$/.test(P) ? 'index.html' : P === '/log' ? 'log.html' : P);
   } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: 'Something snapped. Try again.' }); }
 });
 server.listen(PORT, () => console.log('nest', nest.n, 'with', pieces.length, 'pieces on port', PORT));
