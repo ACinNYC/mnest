@@ -28,6 +28,7 @@ dialog::backdrop{background:#1c183055}h2{font-size:26px;line-height:1.1;margin:0
 input{width:100%;margin:14px 0 4px;padding:8px 14px;border:1.5px solid var(--line);border-radius:12px;font:32px/1.2 "Reenie Beanie",cursive;color:#2a3566;background:#fffdf4}
 #sheetBody p{margin:8px 0}#sheetBody a{color:inherit}#sheet .main{margin-top:16px}
 .list{list-style:none;margin:12px 0;padding:0}.list li{padding:8px 0;border-top:1px solid var(--line)}.list b{display:block;font:30px/1 "Reenie Beanie",cursive;overflow-wrap:anywhere}.list span{font-size:14px;opacity:.8}
+.lost{list-style:none;margin:12px 0;padding:0}.lost li{display:grid;grid-template-columns:84px 1fr;gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}.lost canvas{width:84px}.lost b{overflow-wrap:anywhere}#sheetBody .lost p{margin:2px 0 0;font-size:16px}
 .past{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-top:12px}.past a{text-decoration:none}.past canvas{width:100%;aspect-ratio:4/3;border-radius:12px;display:block}
 #note{text-align:center;background:#fffdf4;color:#2a3566;border-radius:3px 5px 2px 6px;transform:rotate(-1.5deg)}#noteText{font:54px/1 "Reenie Beanie",cursive;margin:14px 0;overflow-wrap:anywhere}#noteWhen{font-size:15px;color:#4a4a62;margin-bottom:8px}
 @media(max-width:620px){header{display:block}nav{margin:2px 0 0 -12px}h1{font-size:30px}#say{top:28%}#items button{font-size:14px}.row{gap:6px}#fit .row{flex-wrap:nowrap}#fit .row button{white-space:nowrap}#fit .row button:not(.turn){padding:0 12px}.turn{flex:none}}

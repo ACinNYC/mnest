@@ -2,6 +2,7 @@ import test from 'node:test'; import assert from 'node:assert/strict';
 import { settle, contacts, lengthOf, rng, CUP, coverage, resettle } from '../app/public/physics.js';
 import { newNest, step, gust, sturdiness, DAY, ny } from '../app/life.js';
 import { checkWords } from '../app/words.js';
+import { spawn } from 'node:child_process'; import { mkdtempSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import path from 'node:path'; import { DatabaseSync } from 'node:sqlite';
 function build(n, seed, careful = true) {
   const r = rng(seed), P = [];
   while (P.length < n) { const a = Math.PI * r(), f = .2 + r() * .7, s = Math.floor(r() * 1e9), rx = CUP.ix + (CUP.rx - CUP.ix) * f, ry = CUP.iy + (CUP.ry - CUP.iy) * f, kind = r() < .7 ? 'twig' : 'ribbon';
@@ -34,4 +35,28 @@ test('a whole life: bird, eggs, chicks, gone', () => {
 test('words', () => {
   for (const ok of ['hello from the 7 train', 'I miss my dog', 'saltwater taffy', 'torpedo', 'grape jelly', 'for Dad', 'peacock season']) assert.ok(checkWords(ok).text, ok);
   for (const no of ['', 'one two three four five six seven', 'visit foo.com', 'call 212 555 0100', 'f u c k', 'kill yourself']) assert.ok(checkWords(no).error, no);
+});
+test('a gust says how firmly each piece it took had been sitting', () => {
+  const P = build(40, 4, false); let g; for (let i = 0; i < 200 && !g; i++) g = gust(P, 45);
+  const took = Object.keys(g.held).map(Number); assert.ok(took.length >= 1 && took.length <= 3);
+  for (const id of took) { assert.ok(g.gone.includes(id)); assert.ok(g.held[id] >= 0 && g.held[id] <= 1); }
+});
+test('coming back: you hear what the wind took from you, once, and nobody else does', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'nest-')), port = 20000 + Math.floor(Math.random() * 30000), base = `http://127.0.0.1:${port}`;
+  const s = spawn(process.execPath, [path.join(import.meta.dirname, '../app/server.js')], { env: { ...process.env, PORT: port, DATA: dir, NO_WEATHER: '1' }, stdio: 'ignore' });
+  try {
+    for (let i = 0; ; i++) { try { await fetch(base + '/healthz'); break; } catch (e) { if (i > 80) throw e; await new Promise(r => setTimeout(r, 100)); } }
+    const cookie = async () => (await fetch(base + '/api/state')).headers.get('set-cookie').split(';')[0], me = await cookie(), other = await cookie();
+    const state = async c => (await fetch(base + '/api/state', { headers: { cookie: c } })).json(), post = (p, c, b) => fetch(base + p, { method: 'POST', headers: { cookie: c, 'content-type': 'application/json' }, body: JSON.stringify(b) });
+    const { piece } = await (await post('/api/place', me, { nest: 1, kind: 'ribbon', x: 0, y: -200, rot: 0, seed: 5, hue: 2 })).json(); assert.ok(piece.id);
+    assert.deepEqual((await state(me)).lost, []);
+    const db = new DatabaseSync(path.join(dir, 'nest.db')), at = Date.now(), row = () => db.prepare('SELECT owner FROM pieces WHERE id=?').get(piece.id).owner;
+    assert.ok(row() && !me.includes(row())); // the cookie itself is never stored
+    db.prepare("UPDATE pieces SET gone=?, why='removed' WHERE id=?").run(at, piece.id); assert.deepEqual((await state(me)).lost, []);
+    db.prepare("UPDATE pieces SET why='wind', mph=41, held=.25 WHERE id=?").run(piece.id);
+    const [l] = (await state(me)).lost; assert.deepEqual([l.kind, l.gone, l.why, l.mph, l.held], ['ribbon', at, 'wind', 41, .25]);
+    const seen = await state(other); assert.deepEqual(seen.lost, []); assert.ok(!JSON.stringify(seen).includes(row()));
+    await post('/api/told', other, { upto: at }); assert.equal((await state(me)).lost.length, 1);
+    await post('/api/told', me, { upto: at }); assert.deepEqual((await state(me)).lost, []); assert.equal(row(), null); db.close();
+  } finally { const over = new Promise(r => s.once('exit', r)); s.kill(); await over; rmSync(dir, { recursive: true, force: true }); }
 });

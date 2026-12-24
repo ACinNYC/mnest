@@ -18,10 +18,15 @@ CREATE INDEX IF NOT EXISTS by_nest ON pieces(nest, gone);
 CREATE TABLE IF NOT EXISTS visits(day TEXT, who TEXT, PRIMARY KEY(day, who));
 CREATE TABLE IF NOT EXISTS addresses(day TEXT, addr TEXT, used INTEGER, PRIMARY KEY(day, addr));
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);`);
+// owner: a hash of the visitor's cookie, kept only until they have heard what became of the piece. mph, held: the gust that took it and how firmly it sat.
+const cols = db.prepare('PRAGMA table_info(pieces)').all().map(c => c.name);
+for (const [c, t] of [['owner', 'TEXT'], ['mph', 'REAL'], ['held', 'REAL']]) if (!cols.includes(c)) db.exec(`ALTER TABLE pieces ADD COLUMN ${c} ${t}`);
+db.exec('CREATE INDEX IF NOT EXISTS by_owner ON pieces(owner) WHERE owner IS NOT NULL');
 const q = Object.fromEntries(Object.entries({
   saveNest: 'INSERT INTO nests VALUES(?,?) ON CONFLICT(n) DO UPDATE SET body=excluded.body', nests: 'SELECT body FROM nests ORDER BY n', 
   pieces: 'SELECT id,kind,x,y,rot,len,seed,hue,text,placed FROM pieces WHERE nest=? AND gone IS NULL ORDER BY id',
-  add: 'INSERT INTO pieces(nest,kind,x,y,rot,len,seed,hue,text,placed) VALUES(?,?,?,?,?,?,?,?,?,?)', gone: 'UPDATE pieces SET gone=?, why=? WHERE id=?', move: 'UPDATE pieces SET x=?,y=?,rot=? WHERE id=?',
+  add: 'INSERT INTO pieces(nest,kind,x,y,rot,len,seed,hue,text,placed,owner) VALUES(?,?,?,?,?,?,?,?,?,?,?)', gone: 'UPDATE pieces SET gone=?, why=?, mph=?, held=? WHERE id=?', move: 'UPDATE pieces SET x=?,y=?,rot=? WHERE id=?',
+  lost: "SELECT kind,len,seed,hue,text,placed,gone,why,mph,held FROM pieces WHERE owner=? AND why IN ('wind','fell') ORDER BY gone DESC, id DESC", told: 'UPDATE pieces SET owner=NULL WHERE owner=? AND gone<=?', forget: 'UPDATE pieces SET owner=NULL WHERE nest=? AND gone IS NULL',
   visited: 'SELECT 1 FROM visits WHERE day=? AND who=?', visit: 'INSERT INTO visits VALUES(?,?)', addr: 'SELECT used FROM addresses WHERE day=? AND addr=?',
   addrUp: 'INSERT INTO addresses VALUES(?,?,1) ON CONFLICT(day,addr) DO UPDATE SET used=used+1', getKv: 'SELECT v FROM kv WHERE k=?', setKv: 'INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
 }).map(([k, s]) => [k, db.prepare(s)]));
@@ -36,7 +41,7 @@ function firstTwigs() {
   const laid = [];
   for (const [i, [x, y, rot]] of [[-20, 78, .06], [40, 66, -.3], [-70, 50, .5], [5, 58, .16], [90, 40, -.55], [-115, 10, .95], [-30, 62, -.18], [140, 6, -.8], [60, 74, .02], [-150, -32, 1.05], [-60, 70, .28], [175, -28, -.9]].entries()) {
     const seed = 7001 + i * 37, { ok, held, ...p } = settle({ id: -1 - i, kind: 'twig', x, y, rot, seed, len: lengthOf('twig', seed) }, laid);
-    if (ok) { laid.push(p); q.add.run(1, 'twig', p.x, p.y, p.rot, p.len, seed, 0, null, Date.now()); }
+    if (ok) { laid.push(p); q.add.run(1, 'twig', p.x, p.y, p.rot, p.len, seed, 0, null, Date.now(), null); }
   }
 }
 
@@ -52,15 +57,16 @@ async function readWeather() {
     const g = gust(pieces, wx.gust); if (g) lose(g, 'wind');
   } catch (e) { console.error('weather:', e.message); }
 }
-function lose({ gone, moved }, why) {
-  tx(() => { for (const id of gone) q.gone.run(Date.now(), why, id); for (const m of moved) q.move.run(m.x, m.y, m.rot, m.id); });
+function lose({ gone, moved, held = {} }, why) {
+  const now = Date.now(), wind = why === 'wind';
+  tx(() => { for (const id of gone) q.gone.run(now, wind && !(id in held) ? 'fell' : why, wind ? wx.gust : null, held[id] ?? null, id); for (const m of moved) q.move.run(m.x, m.y, m.rot, m.id); });
   pieces = q.pieces.all(nest.n); send('blow', { gone, moved, why });
 }
 function minute() {
   const now = Date.now();
   if (step(nest, pieces, now, wx)) {
     if (nest.stage === 'done') {
-      nest.ended = now; nest.wx = wx; saveNest();
+      nest.ended = now; nest.wx = wx; saveNest(); q.forget.run(nest.n);
       nest = newNest(nest.n + 1, now); nests.push(nest); pieces = [];
     }
     saveNest(); send('nest', publicNest(nest, now));
@@ -76,6 +82,7 @@ const salt = () => { const day = ny(Date.now()).date, s = JSON.parse(q.getKv.get
 const hash = s => crypto.createHash('sha256').update(salt() + s).digest('hex').slice(0, 24);
 const address = req => { let a = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').at(-1).trim(); if (a.includes(':') && !a.includes('.')) a = a.split(':').slice(0, 4).join(':'); return hash(a); };
 const visitor = req => /(?:^|;\s*)nest=([0-9a-f-]{36})/.exec(req.headers.cookie || '')?.[1];
+const owner = who => crypto.createHash('sha256').update(who).digest('hex').slice(0, 32);
 const json = (res, code, o, h = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...h }); res.end(JSON.stringify(o)); };
 const body = req => new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > 2000) { no(new Error('too big')); req.destroy(); } }); req.on('end', () => { try { ok(JSON.parse(s)); } catch (e) { no(e); } }); req.on('error', no); });
 
@@ -92,7 +99,7 @@ function place(req, res, b) {
   const p = settle({ kind, x, y, rot, seed, len: lengthOf(kind, seed) }, pieces);
   if (!p.ok) return json(res, 422, { error: 'It slipped off the branch. Try again.' });
   const hue = Math.abs(b.hue | 0) % 6, now = Date.now();
-  const id = tx(() => { q.visit.run(day, who); q.addrUp.run(day, addr); return Number(q.add.run(nest.n, kind, p.x, p.y, p.rot, p.len, seed, hue, text, now).lastInsertRowid); });
+  const id = tx(() => { q.visit.run(day, who); q.addrUp.run(day, addr); return Number(q.add.run(nest.n, kind, p.x, p.y, p.rot, p.len, seed, hue, text, now, owner(who)).lastInsertRowid); });
   const piece = { id, kind, x: p.x, y: p.y, rot: p.rot, len: p.len, seed, hue, text, placed: now };
   pieces.push(piece); send('add', piece); json(res, 200, { piece });
 }
@@ -113,16 +120,17 @@ const server = http.createServer(async (req, res) => {
         const { id } = await body(req); if (!pieces.some(p => p.id === id)) return json(res, 404, { error: 'no such piece in the current nest' });
         const { resettle } = await import('./public/physics.js'), r = resettle(pieces.filter(p => p.id !== id)); lose({ gone: [id, ...r.lost], moved: r.moved }, 'removed'); return json(res, 200, { ok: true });
       }
-      if (P !== '/api/place') return json(res, 404, {});
+      if (P !== '/api/place' && P !== '/api/told') return json(res, 404, {});
       if (!/^application\/json/.test(req.headers['content-type'] || '') || (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) return json(res, 403, { error: 'Not from here.' });
       let b; try { b = await body(req); } catch { return json(res, 400, { error: 'That did not make sense.' }); }
+      if (P === '/api/told') { const who = visitor(req); if (who && Number.isFinite(b?.upto)) q.told.run(owner(who), b.upto); return json(res, 200, {}); }
       return place(req, res, b && typeof b === 'object' ? b : {});
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, {});
     if (P === '/healthz') { q.nests.all(); return json(res, 200, { status: 'ok', nest: nest.n, pieces: pieces.length, weatherMinutesOld: Math.round((now - wx.at) / 6e4) }); }
     if (P === '/api/state') {
       let who = visitor(req), h = {}; if (!who) { who = crypto.randomUUID(); h['set-cookie'] = `nest=${who}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${LIVE ? '; Secure' : ''}`; }
-      return json(res, 200, { nest: publicNest(nest, now), pieces, wx, here: Math.max(1, watchers.size), done: !!q.visited.get(ny(now).date, who), past: nests.filter(n => n.ended).length }, h);
+      return json(res, 200, { nest: publicNest(nest, now), pieces, wx, here: Math.max(1, watchers.size), done: !!q.visited.get(ny(now).date, who), lost: q.lost.all(owner(who)), past: nests.filter(n => n.ended).length }, h);
     }
     if (P === '/api/past') return json(res, 200, nests.filter(n => n.ended).map(n => ({ ...publicNest(n, n.ended), pieces: q.pieces.all(n.n) })).reverse().slice(0, 24));
     let m = /^\/api\/nest\/(\d+)$/.exec(P);
@@ -136,6 +144,6 @@ const server = http.createServer(async (req, res) => {
   } catch (e) { console.error(e); if (!res.headersSent) json(res, 500, { error: 'Something snapped. Try again.' }); }
 });
 server.listen(PORT, () => console.log('nest', nest.n, 'with', pieces.length, 'pieces on port', PORT));
-if (!process.env.NO_WEATHER) { readWeather(); setInterval(readWeather, 6e5); }
+if (!process.env.NO_WEATHER) setTimeout(() => { readWeather(); setInterval(readWeather, 6e5); }, Math.max(0, wx.at + 6e5 - Date.now())); // a restart must not bring an extra gust
 setInterval(minute, 6e4); setInterval(() => { for (const r of watchers.keys()) r.write(': still here\n\n'); }, 25000);
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { for (const r of watchers.keys()) r.end(); server.close(); db.close(); process.exit(0); });

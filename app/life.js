@@ -30,12 +30,13 @@ export function step(nest, pieces, now, wx, rand = Math.random) {
 export const publicNest = (nest, now) => ({ n: nest.n, started: nest.started, ended: nest.ended, stage: nest.stage, species: nest.stage === 'building' ? null : nest.bird, eggs: nest.plan ? nest.plan.eggs.filter(t => t <= now).length : 0,
   age: nest.plan && now >= nest.plan.hatch ? Math.min(1, (now - nest.plan.hatch) / (nest.plan.leave - nest.plan.hatch)) : 0 });
 
-// A gust takes up to three of the loosest pieces; anything they held up falls to a new rest.
+// A gust takes up to three of the loosest pieces; anything they held up falls to a new rest, or is lost too.
+// held: how firmly each piece the wind took had been sitting. Pieces in gone but not in held fell because their support went.
 export function gust(pieces, mph, rand = Math.random) {
   const grip = (mph - 14) / 45; if (mph < 18) return null;
-  const gone = pieces.map(p => [hold(p, pieces) * (p.kind === 'twig' || p.kind === 'foil' ? 1.15 : 1), p]).filter(([h]) => h < grip && rand() < .22).sort((a, b) => a[0] - b[0]).slice(0, 3).map(x => x[1].id);
+  const gone = pieces.map(p => [hold(p, pieces) * (p.kind === 'twig' || p.kind === 'foil' ? 1.15 : 1), p]).filter(([h]) => h < grip && rand() < .22).sort((a, b) => a[0] - b[0]).slice(0, 3).map(x => x[1].id), held = Object.fromEntries(pieces.filter(p => gone.includes(p.id)).map(p => [p.id, hold(p, pieces)]));
   if (!gone.length) return null;
   const { moved, lost } = resettle(pieces.filter(p => !gone.includes(p.id)));
-  return { gone: [...gone, ...lost], moved };
+  return { gone: [...gone, ...lost], moved, held };
 }
 export { contacts };

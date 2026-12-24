@@ -139,9 +139,10 @@ $('leave').onclick = async () => {
 
 // ---- tray
 const chosen = Object.fromEntries(KINDS.map(k => [k, Math.floor(Math.random() * 6)]));
+function portrait(p) { const v = document.createElement('canvas'), g = v.getContext('2d'), k = Math.min(1.7, 150 / p.len); v.width = 168; v.height = 104; g.translate(84, 52); g.scale(k, k); A.drawPiece(g, { ...p, x: 0, y: 0, rot: p.kind === 'foil' ? 0 : -.22 }); return v; }
 function tray() {
   $('items').replaceChildren(...KINDS.map(kind => {
-    const b = document.createElement('button'), v = document.createElement('canvas'), g = v.getContext('2d'); v.width = 168; v.height = 104; g.translate(84, 52); const len = { twig: 120, ribbon: 110, foil: 46, feather: 104, scrap: 70 }[kind], k = Math.min(1.7, 150 / len); g.scale(k, k); A.drawPiece(g, { kind, seed: 40 + chosen[kind], len, x: 0, y: 0, rot: kind === 'foil' ? 0 : -.22, hue: chosen[kind] });
+    const b = document.createElement('button'), v = portrait({ kind, seed: 40 + chosen[kind], len: { twig: 120, ribbon: 110, foil: 46, feather: 104, scrap: 70 }[kind], hue: chosen[kind] });
     b.id = 'take-' + kind; b.append(v, LABEL[kind]);
     b.onpointerdown = e => { if (kind === 'scrap') return; e.preventDefault(); const p = pointAt(e); take(kind, null, p.x, p.y, 'drag'); grab = { id: e.pointerId, dx: 0, dy: 0, fresh: true, sx: e.clientX, sy: e.clientY }; fingers.clear(); fingers.set(e.pointerId, e); if (b.hasPointerCapture?.(e.pointerId)) b.releasePointerCapture(e.pointerId); };
     b.onclick = e => { if (kind === 'scrap') { $('words').value = ''; count(); $('write').showModal(); } else if (!e.detail && !held) { take(kind, null, 0, -250, 'hover'); view.focus(); say('Arrow keys move it, Q and E turn it, Space lets go.'); } };
@@ -165,10 +166,22 @@ function status() {
 }
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 function sheet(title, ...kids) { $('sheetBody').replaceChildren(el('h2', title), ...kids); $('sheet').showModal(); $('sheet').scrollTop = 0; }
+// what became of the things you left: shown when you come back, until you close it
+const moment = t => new Date(t).toLocaleString('en-US', { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' });
+function because({ why, held, mph }) {
+  const g = Math.round(mph); if (why === 'fell') return `Gusts reached ${g} mph and took what it was resting on, so it fell.`; if (held == null) return `The wind took it, with gusts to ${g} mph.`;
+  return `${held < .28 ? 'It was loose, and' : held < .5 ? 'It was only resting there, and' : held < .75 ? 'It was tucked in, but' : 'It was woven in tight, but'} gusts reached ${g} mph.`;
+}
+function news() {
+  const G = S.lost; if (old || !G?.length || held || document.querySelector('dialog[open]')) return;
+  const ul = el('ul', null, 'lost'); for (const p of G) { const li = el('li'), d = el('div'); d.append(el('b', p.text ? `Your Scrap, “${p.text}”` : `Your ${LABEL[p.kind]}`), el('p', `Blew away ${moment(p.gone)}. ${because(p)}`)); li.append(portrait(p), d); ul.append(li); }
+  sheet('Gone With the Wind', el('p', G.length === 1 ? 'Something you left has blown away.' : `${G.length} things you left have blown away.`), ul, el('p', `Times are New York’s. The more pieces something crosses, the better it holds.${S.done ? '' : ' You can leave something new today.'}`));
+  $('sheet').addEventListener('close', () => { S.lost = []; fetch('/api/told', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ upto: G[0].gone }) }).catch(() => {}); }, { once: true });
+}
 $('bScraps').onclick = () => { if (!S) return; const n = S.pieces.filter(p => p.text).reverse(), ul = el('ul', null, 'list'); for (const p of n) { const li = el('li'); li.append(el('b', p.text), el('span', when(p.placed))); ul.append(li); } sheet('Scraps', el('p', n.length ? 'Everything written on the paper in this nest, newest first.' : 'Nobody has left a note in this nest yet.'), ul); };
-$('bAbout').onclick = () => { const src = el('p', 'Weather from '), a = el('a', 'Open-Meteo'); a.href = 'https://open-meteo.com/'; src.append(a, '. A cookie remembers that you added something today. There are no accounts.');
+$('bAbout').onclick = () => { const src = el('p', 'Weather from '), a = el('a', 'Open-Meteo'); a.href = 'https://open-meteo.com/'; src.append(a, '. A cookie remembers what you added, so the nest can tell you if it blew away. There are no accounts.');
   sheet('How It Works', el('p', 'One nest, built by whoever turns up. Everyone can add one thing a day, and it stays where you put it, holding up whatever comes next. The day turns over at midnight in New York.'),
-    el('h3', 'Weave It In'), el('p', 'Pieces that cross others hold. On gusty days the loose ones blow away. Turn a piece with the arrow buttons, the scroll wheel, or a second finger.'),
+    el('h3', 'Weave It In'), el('p', 'Pieces that cross others hold. On gusty days the loose ones blow away, and if yours does, you’ll hear when and why the next time you come. Turn a piece with the arrow buttons, the scroll wheel, or a second finger.'),
     el('h3', 'The Sky Is Real'), el('p', 'The light, rain, snow and wind are what New York is getting right now.'),
     el('h3', 'The Bird'), el('p', 'If the nest gets sturdy enough, a bird moves in. Nobody knows when. When its chicks have flown, the nest is kept under Past Nests and a bare branch takes its place.'),
     el('p', 'The first nest began with twelve twigs already on the branch. Every one after it starts from nothing.'), src); };
@@ -186,7 +199,7 @@ function blow({ gone, moved, why }) { const dir = Math.sin(S.wx.dir * Math.PI / 
 async function load() {
   const my = ++seq, r = await fetch(old ? `/api/nest/${old}` : '/api/state'); if (!r.ok) { $('status').textContent = 'There is no finished nest with that number yet.'; return; } const s = await r.json(); if (my !== seq) return;
   S = s; if (local.get('stage')) Object.assign(S.nest, { stage: local.get('stage'), species: +local.get('species') || 0, eggs: 3, age: +(local.get('age') || .5) }); if (local.get('wx')) Object.assign(S.wx, JSON.parse(local.get('wx'))); if (local.get('fake')) S.pieces = (await import('/dev-fake.js')).fake(+local.get('fake'));
-  if (S.nest.stage === 'done' && old) S.nest.stage = 'left'; moving.clear(); dirty = true; status(); if (!held) panel(S.done ? 'done' : 'pick');
+  if (S.nest.stage === 'done' && old) S.nest.stage = 'left'; moving.clear(); dirty = true; status(); if (!held) panel(S.done ? 'done' : 'pick'); news();
 }
 async function begin() {
   size(); addEventListener('resize', size); tray(); if (old) $('tray').hidden = true;
