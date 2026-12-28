@@ -12,6 +12,7 @@ const layer = () => { const el = document.createElement('canvas'); return el.get
 function size() {
   W = innerWidth; H = innerHeight; D = Math.min(devicePixelRatio || 1, 2); view.width = W * D; view.height = H * D;
   K = Math.min(W / 620, H / 860, 1.25); OX = W / 2; OY = H * (W < 620 ? .5 : .52) ; dirty = true;
+  $('bare').style.top = OY - (H < 520 ? 80 : 45) * K + 'px'; $('bare').style.width = Math.max(215, 400 * K) + 'px'; // in the fork, where the nest would be
   for (const l of [sky, city, back, front]) { l.canvas.width = W * D; l.canvas.height = H * D; }
 }
 const world = (x, y) => [(x - OX) / K, (y - OY) / K], set = l => l.setTransform(K * D, 0, 0, K * D, OX * D, OY * D);
@@ -94,7 +95,7 @@ function hand(dt, ms) {
 }
 function grip() {
   if (!held) return; const h = held, rest = h.mode === 'rest', g = hold(h.p, S.pieces); $('leave').disabled = !rest;
-  $('grip').textContent = !rest ? (h.n > 0 ? `Touching in ${h.n} ${h.n === 1 ? 'place' : 'places'}. Let go to see if it holds.` : 'Tuck it through the others so it holds.') : g < .28 ? 'Loose. The next good gust will take it.' : g < .5 ? 'Resting. It should hold in a light wind.' : g < .75 ? 'Tucked in. It would take a real storm.' : 'Woven in tight.';
+  $('grip').textContent = !rest ? (h.n > 0 ? `Touching in ${h.n} ${h.n === 1 ? 'place' : 'places'}. Let go to see if it holds.` : S.pieces.length ? 'Tuck it through the others so it holds.' : 'Rest it in the fork of the branch.') : g < .28 ? 'Loose. The next good gust will take it.' : g < .5 ? 'Resting. It should hold in a light wind.' : g < .75 ? 'Tucked in. It would take a real storm.' : 'Woven in tight.';
 }
 function drop() {
   const h = held; if (!h) return; h.p.rot += h.swing; h.swing = h.spin = h.vx = h.vy = 0; const g = settle(h.p, S.pieces);
@@ -149,7 +150,7 @@ function tray() {
     return b;
   }));
 }
-function panel(which) { $('tray').hidden = !!old; for (const id of ['pick', 'fit', 'done']) $(id).hidden = id !== which; if (which === 'done') $('doneText').textContent = 'You’ve added your piece for today. Come back tomorrow and see if it held.'; }
+function panel(which) { $('tray').hidden = !!old; for (const id of ['pick', 'fit', 'done']) $(id).hidden = id !== which; bare(); }
 const count = () => { const n = $('words').value.trim().split(/\s+/).filter(Boolean).length; $('count').textContent = n > 6 ? `${n - 6} too many` : `${6 - n} ${n === 5 ? 'word' : 'words'} left`; $('wrote').disabled = !n || n > 6; }; $('words').oninput = count;
 $('write').addEventListener('close', () => { if ($('write').returnValue === 'ok') { take('scrap', $('words').value.trim().replace(/\s+/g, ' '), 0, -250, 'hover'); say('Drag it into place.'); } $('write').returnValue = ''; });
 document.querySelectorAll('.close').forEach(b => b.onclick = () => b.closest('dialog').close()); document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
@@ -158,7 +159,14 @@ document.querySelectorAll('.close').forEach(b => b.onclick = () => b.closest('di
 const when = t => new Date(t).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'America/New_York' }), plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 let sayT; function say(m) { $('say').textContent = m; $('say').classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => $('say').classList.remove('on'), 3800); }
 function read(p) { $('noteText').textContent = p.text; $('noteWhen').textContent = 'Left on ' + when(p.placed); $('note').showModal(); }
+// an empty branch says why, and asks for the first piece
+function bare() {
+  const b = !!S && !old && !S.pieces.length, on = S?.emptied && new Date(S.emptied).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'America/New_York' });
+  $('bare').hidden = !b || !!held; $('bare').replaceChildren(...[on && `The wind took everything on ${on.replace(' ', '\u00a0')}. `, !S?.done && 'Yours would be the first piece.'].filter(Boolean).map(t => el('span', t)));
+  $('doneText').textContent = 'You’ve added your piece for today. ' + (b ? 'Come back tomorrow to start again.' : 'Come back tomorrow and see if it held.');
+}
 function status() {
+  bare();
   const n = S.nest, B = n.species == null ? '' : A.BIRDS[n.species].name, day = Math.floor((clock() - n.started) / 864e5) + 1;
   $('status').textContent = old ? `Nest ${n.n}, ${when(n.started)} to ${when(n.ended)}. ${plural(S.pieces.length, 'piece')}.` : `Nest ${n.n}, day ${day}. ${plural(S.pieces.length, 'piece')}. ${S.here > 1 ? S.here + ' people here now.' : 'Just you here now.'}`;
   const w = S.wx, sky = w.snow > 0 ? 'snow' : w.rain > 0 ? 'rain' : w.cloud > 75 ? 'cloudy' : w.cloud > 35 ? 'some clouds' : 'clear', life = { building: '', bird: `A ${B} has moved in.`, eggs: `The ${B} has laid ${plural(n.eggs, 'egg')}.`, chicks: `The ${B}’s chicks have hatched.` }[n.stage] || '';
@@ -195,7 +203,7 @@ function tick(v) { if (!ac || ac.state !== 'running') return; const t = ac.curre
 
 // ---- the live line
 function add(p, mine) { if (S.pieces.some(q => q.id === p.id)) return; S.pieces.push(p); if (!mine) moving.set(p.id, { from: { x: p.x + (p.seed % 200 - 100), y: p.y - 420, rot: p.rot - 1 }, ms: 1500, sound: true }); dirty = true; status(); }
-function blow({ gone, moved, why }) { const dir = Math.sin(S.wx.dir * Math.PI / 180) > 0 ? -1 : 1, G = S.pieces.filter(p => gone.includes(p.id)); S.pieces = S.pieces.filter(p => !gone.includes(p.id)); for (const p of G) if (!document.hidden) flying.push({ p, dir }); for (const m of moved) { const p = S.pieces.find(p => p.id === m.id); if (p) { moving.set(p.id, { from: { x: p.x, y: p.y, rot: p.rot }, ms: 700 }); Object.assign(p, { x: m.x, y: m.y, rot: m.rot }); } } dirty = true; status(); if (why === 'wind') say(G.length === 1 ? 'A gust took something.' : 'A gust took a few things.'); if (held?.mode === 'rest') drop(); }
+function blow({ gone, moved, why }) { const dir = Math.sin(S.wx.dir * Math.PI / 180) > 0 ? -1 : 1, G = S.pieces.filter(p => gone.includes(p.id)); S.pieces = S.pieces.filter(p => !gone.includes(p.id)); if (why === 'wind' && !S.pieces.length) S.emptied = Date.now(); for (const p of G) if (!document.hidden) flying.push({ p, dir }); for (const m of moved) { const p = S.pieces.find(p => p.id === m.id); if (p) { moving.set(p.id, { from: { x: p.x, y: p.y, rot: p.rot }, ms: 700 }); Object.assign(p, { x: m.x, y: m.y, rot: m.rot }); } } dirty = true; status(); if (why === 'wind') say(G.length === 1 ? 'A gust took something.' : 'A gust took a few things.'); if (held?.mode === 'rest') drop(); }
 async function load() {
   const my = ++seq, r = await fetch(old ? `/api/nest/${old}` : '/api/state'); if (!r.ok) { $('status').textContent = 'There is no finished nest with that number yet.'; return; } const s = await r.json(); if (my !== seq) return;
   S = s; if (local.get('stage')) Object.assign(S.nest, { stage: local.get('stage'), species: +local.get('species') || 0, eggs: 3, age: +(local.get('age') || .5) }); if (local.get('wx')) Object.assign(S.wx, JSON.parse(local.get('wx'))); if (local.get('fake')) S.pieces = (await import('/dev-fake.js')).fake(+local.get('fake'));

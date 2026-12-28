@@ -8,7 +8,9 @@ import { newNest, step, publicNest, gust, ny } from './life.js';
 import { checkWords } from './words.js';
 
 const PORT = +process.env.PORT || 3000, DATA = process.env.DATA || './data', PUB = path.join(import.meta.dirname, 'public');
-const LIVE = process.env.NODE_ENV === 'production', PER_ADDRESS = 6, FULL = 1500;
+const LIVE = process.env.NODE_ENV === 'production', PER_ADDRESS = 3, FULL = 1500;
+// Against floods: TRIES to place something per connection per minute, and RUSH new pieces from everyone together in ten minutes.
+const TRIES = 10, RUSH = 30;
 fs.mkdirSync(DATA, { recursive: true });
 const db = new DatabaseSync(path.join(DATA, 'nest.db'));
 db.exec(`PRAGMA journal_mode=WAL;
@@ -27,6 +29,7 @@ const q = Object.fromEntries(Object.entries({
   pieces: 'SELECT id,kind,x,y,rot,len,seed,hue,text,placed FROM pieces WHERE nest=? AND gone IS NULL ORDER BY id',
   add: 'INSERT INTO pieces(nest,kind,x,y,rot,len,seed,hue,text,placed,owner) VALUES(?,?,?,?,?,?,?,?,?,?,?)', gone: 'UPDATE pieces SET gone=?, why=?, mph=?, held=? WHERE id=?', move: 'UPDATE pieces SET x=?,y=?,rot=? WHERE id=?',
   lost: "SELECT kind,len,seed,hue,text,placed,gone,why,mph,held FROM pieces WHERE owner=? AND why IN ('wind','fell') ORDER BY gone DESC, id DESC", told: 'UPDATE pieces SET owner=NULL WHERE owner=? AND gone<=?', forget: 'UPDATE pieces SET owner=NULL WHERE nest=? AND gone IS NULL',
+  emptied: "SELECT MAX(gone) AS at FROM pieces WHERE nest=? AND why IN ('wind','fell')",
   drop: "UPDATE pieces SET why='removed', owner=NULL WHERE id=? AND gone IS NOT NULL",
   visited: 'SELECT 1 FROM visits WHERE day=? AND who=?', visit: 'INSERT INTO visits VALUES(?,?)', addr: 'SELECT used FROM addresses WHERE day=? AND addr=?',
   addrUp: 'INSERT INTO addresses VALUES(?,?,1) ON CONFLICT(day,addr) DO UPDATE SET used=used+1', getKv: 'SELECT v FROM kv WHERE k=?', setKv: 'INSERT INTO kv VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v',
@@ -96,28 +99,35 @@ let hereTimer; const hereSoon = () => { hereTimer ??= setTimeout(() => { hereTim
 
 const salt = () => { const day = ny(Date.now()).date, s = JSON.parse(q.getKv.get('salt')?.v ?? '{}'); if (s.day === day) return s.v; const v = crypto.randomBytes(16).toString('hex'); q.setKv.run('salt', JSON.stringify({ day, v })); return v; };
 const hash = s => crypto.createHash('sha256').update(salt() + s).digest('hex').slice(0, 24);
-const address = req => { let a = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').at(-1).trim(); if (a.includes(':') && !a.includes('.')) a = a.split(':').slice(0, 4).join(':'); return hash(a); };
+// One home can have 256 IPv6 networks (a /56), so those count as one connection.
+const network = a => { if (!a.includes(':') || a.includes('.')) return a; const [h, t] = a.split('::').map(s => s.split(':').filter(Boolean)), g = t ? [...h, ...Array(Math.max(0, 8 - h.length - t.length)).fill('0'), ...t] : h; return g.slice(0, 4).map(x => x.toLowerCase().padStart(4, '0')).join('').slice(0, 14); };
+const address = req => hash(network(String(req.headers['x-forwarded-for'] || req.socket.remoteAddress).split(',').at(-1).trim()));
+const tries = new Map(); setInterval(() => tries.clear(), 6e4); // address -> tries this minute
 const visitor = req => /(?:^|;\s*)nest=([0-9a-f-]{36})/.exec(req.headers.cookie || '')?.[1];
 const owner = who => crypto.createHash('sha256').update(who).digest('hex').slice(0, 32);
 const json = (res, code, o, h = {}) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...h }); res.end(JSON.stringify(o)); };
 const body = req => new Promise((ok, no) => { let s = ''; req.on('data', c => { s += c; if (s.length > 2000) { no(new Error('too big')); req.destroy(); } }); req.on('end', () => { try { ok(JSON.parse(s)); } catch (e) { no(e); } }); req.on('error', no); });
 
+const placed = []; // when each piece of the last ten minutes was added; a restart starts it over
+const recent = () => { while (placed[0] < Date.now() - 6e5) placed.shift(); return placed.length; };
 function place(req, res, b) {
   const who = visitor(req), addr = address(req), day = ny(Date.now()).date;
   if (!who) return json(res, 400, { error: 'Your browser is not keeping cookies, so the nest cannot tell who you are.' });
+  const n = (tries.get(addr) || 0) + 1; tries.set(addr, n); if (n > TRIES) return json(res, 429, { error: 'That was a lot of tries. Wait a minute, then try again.' });
   if (q.visited.get(day, who)) return json(res, 429, { error: 'You already added something today. Come back tomorrow.', done: true });
   if ((q.addr.get(day, addr)?.used || 0) >= PER_ADDRESS) return json(res, 429, { error: 'Your connection has added plenty today. Come back tomorrow.', done: true });
   if (b.nest !== nest.n) return json(res, 409, { error: 'That nest just finished. Here is the new branch.', reload: true });
   if (pieces.length >= FULL) return json(res, 409, { error: 'This nest is full. The next branch will need you.' });
+  if (recent() >= RUSH) return json(res, 429, { error: 'A lot of people are building right now. Try again in a few minutes.' });
   const { kind, x, y, rot, seed } = b;
   if (!KINDS.includes(kind) || ![x, y, rot].every(Number.isFinite) || Math.abs(x) > 800 || Math.abs(y) > 900 || Math.abs(rot) > 100 || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return json(res, 400, { error: 'That did not make sense.' });
   let text = null; if (kind === 'scrap') { const w = checkWords(b.text); if (w.error) return json(res, 422, { error: w.error }); text = w.text; }
-  const p = settle({ kind, x, y, rot, seed, len: lengthOf(kind, seed) }, pieces);
+  const len = lengthOf(kind, seed), p = Math.abs(x) < 380 + len / 2 ? settle({ kind, x, y, rot, seed, len }, pieces) : { ok: false }; // too far out to end up in the nest: don't work out the fall
   if (!p.ok) return json(res, 422, { error: 'It slipped off the branch. Try again.' });
   const hue = Math.abs(b.hue | 0) % 6, now = Date.now();
   const id = tx(() => { q.visit.run(day, who); q.addrUp.run(day, addr); return Number(q.add.run(nest.n, kind, p.x, p.y, p.rot, p.len, seed, hue, text, now, owner(who)).lastInsertRowid); });
   const piece = { id, kind, x: p.x, y: p.y, rot: p.rot, len: p.len, seed, hue, text, placed: now };
-  pieces.push(piece); send('add', piece); json(res, 200, { piece });
+  pieces.push(piece); placed.push(now); send('add', piece); json(res, 200, { piece });
 }
 
 const TYPES = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', svg: 'image/svg+xml', woff2: 'font/woff2', png: 'image/png', txt: 'text/plain' };
@@ -146,7 +156,7 @@ const server = http.createServer(async (req, res) => {
     if (P === '/healthz') { q.nests.all(); return json(res, 200, { status: 'ok', nest: nest.n, pieces: pieces.length, weatherMinutesOld: Math.round((now - wx.at) / 6e4) }); }
     if (P === '/api/state') {
       let who = visitor(req), h = {}; if (!who) { who = crypto.randomUUID(); h['set-cookie'] = `nest=${who}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${LIVE ? '; Secure' : ''}`; }
-      return json(res, 200, { nest: publicNest(nest, now), pieces, wx, here: Math.max(1, watchers.size), done: !!q.visited.get(ny(now).date, who), lost: q.lost.all(owner(who)), past: nests.filter(n => n.ended).length }, h);
+      return json(res, 200, { nest: publicNest(nest, now), pieces, wx, here: Math.max(1, watchers.size), done: !!q.visited.get(ny(now).date, who), lost: q.lost.all(owner(who)), past: nests.filter(n => n.ended).length, emptied: pieces.length ? null : q.emptied.get(nest.n).at }, h);
     }
     if (P === '/api/log') return log(res, u.searchParams);
     if (P === '/api/past') return json(res, 200, nests.filter(n => n.ended).map(n => ({ ...publicNest(n, n.ended), pieces: q.pieces.all(n.n) })).reverse().slice(0, 24));

@@ -84,3 +84,31 @@ test('the log: everything added and blown away, nothing taken out by hand, nothi
     const page = await fetch(base + '/log'); assert.equal(page.status, 200); assert.match(await page.text(), /The Nest Log/); assert.equal((await fetch(base + '/api/log')).headers.get('set-cookie'), null); db.close();
   } finally { const over = new Promise(r => s.once('exit', r)); s.kill(); await over; rmSync(dir, { recursive: true, force: true }); }
 });
+test('floods: three a day per connection, ten tries a minute, thirty pieces in ten minutes', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'nest-')), port = 20000 + Math.floor(Math.random() * 30000), base = `http://127.0.0.1:${port}`;
+  const s = spawn(process.execPath, [path.join(import.meta.dirname, '../app/server.js')], { env: { ...process.env, PORT: port, DATA: dir, NO_WEATHER: '1' }, stdio: 'ignore' });
+  try {
+    for (let i = 0; ; i++) { try { await fetch(base + '/healthz'); break; } catch (e) { if (i > 80) throw e; await new Promise(r => setTimeout(r, 100)); } }
+    let made = 0, seed = 1; const place = async (from, x = 0) => { const r = await fetch(base + '/api/place', { method: 'POST', headers: { cookie: 'nest=' + String(++made).padStart(36, '0'), 'x-forwarded-for': from, 'content-type': 'application/json' }, body: JSON.stringify({ nest: 1, kind: 'ribbon', x, y: -200, rot: 0, seed: seed++, hue: 2 }) }); return [r.status, (await r.json()).done]; };
+    for (const from of ['2001:db8:1:aa01::1', '2001:db8:1:aa02:0:0:0:9', '2001:DB8:1:aaff::']) assert.equal((await place(from))[0], 200, from);
+    assert.deepEqual(await place('2001:db8:1:aa03::1'), [429, true]); // the same home
+    assert.equal((await place('2001:db8:1:ab00::1'))[0], 200); assert.equal((await place('2001:db8::1'))[0], 200); // two others
+    for (let i = 0; i < 10; i++) assert.equal((await place('198.51.100.7', 700))[0], 422);
+    assert.deepEqual(await place('198.51.100.7'), [429, undefined]); // told to wait, not that the day is over
+    for (let i = 5; i < 30; i++) assert.equal((await place('203.0.113.' + i))[0], 200);
+    assert.deepEqual(await place('203.0.113.99'), [429, undefined]);
+  } finally { const over = new Promise(r => s.once('exit', r)); s.kill(); await over; rmSync(dir, { recursive: true, force: true }); }
+});
+test('too far out to land: the shortcut agrees with the full fall', () => {
+  const P = build(60, 3), r = rng(12);
+  for (let i = 0; i < 800; i++) { const kind = ['twig', 'ribbon', 'foil', 'feather', 'scrap'][i % 5], seed = Math.floor(r() * 1e9), len = lengthOf(kind, seed), x = (380 + len / 2 + r() * 300) * (i % 2 ? 1 : -1); assert.equal(settle({ kind, seed, len, x, y: -500 + r() * 700, rot: r() * 7 }, P).ok, false); }
+});
+test('an empty branch says when the wind emptied it', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'nest-')), port = 20000 + Math.floor(Math.random() * 30000), base = `http://127.0.0.1:${port}`;
+  const start = async () => { const s = spawn(process.execPath, [path.join(import.meta.dirname, '../app/server.js')], { env: { ...process.env, PORT: port, DATA: dir, NO_WEATHER: '1' }, stdio: 'ignore' }); for (let i = 0; ; i++) { try { await fetch(base + '/healthz'); return s; } catch (e) { if (i > 80) throw e; await new Promise(r => setTimeout(r, 100)); } } };
+  const stop = async s => { const over = new Promise(r => s.once('exit', r)); s.kill(); await over; }; let s = await start();
+  try {
+    const emptied = async () => (await (await fetch(base + '/api/state')).json()).emptied; assert.equal(await emptied(), null); await stop(s);
+    const db = new DatabaseSync(path.join(dir, 'nest.db')); db.exec("UPDATE pieces SET gone=1000+id, why='wind'"); db.close(); s = await start(); assert.equal(await emptied(), 1012);
+  } finally { await stop(s); rmSync(dir, { recursive: true, force: true }); }
+});
